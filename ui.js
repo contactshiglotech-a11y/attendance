@@ -277,7 +277,7 @@ async function openKiosk(auto) {
   const el = document.createElement('div'); el.id = 'kiosk';
   el.innerHTML = `<div class="kh"><b>${esc(S.settings.company)}</b><span class="small" id="koff">${S.offline ? 'Offline' : ''}</span><span id="qbadge" class="small"></span>
     <button class="btn sm" id="kflip" aria-label="Camera badlein">⟲ Camera</button><button class="btn sm" id="kexit">Admin view</button></div>
-    <div class="cam"><video id="kv" playsinline muted></video><canvas id="kc"></canvas><div class="frame" id="kfr"><i></i><i></i><i></i><i></i></div></div>
+    <div class="cam"><video id="kv" playsinline muted></video><canvas id="kc"></canvas><div class="frame" id="kfr"><i></i><i></i><i></i><i></i></div><div id="kdbg"></div></div>
     <div class="kst" id="kst"><div id="kmsg">Camera chalu ho raha hai…</div><div id="ksub"></div></div>`;
   document.body.appendChild(el);
   try { await document.documentElement.requestFullscreen?.(); } catch { }
@@ -292,7 +292,7 @@ async function openKiosk(auto) {
   $('#kexit').onclick = closeKiosk;
   $('#kflip').onclick = async () => { K.facing = K.facing === 'user' ? 'environment' : 'user'; CFG.facing = K.facing; saveCfg(); stopCamera(K.stream); K.stream = await startCamera($('#kv'), K.facing); };
   try {
-    loadMonth(ymOf(new Date()), true).catch(() => { });
+    loadBase().then(() => loadMonth(ymOf(new Date()), true)).catch(() => { });   // latest staff & faces from other devices
     const fp = FACE.load(t => kStatus(t, '', '', true)); K.stream = await startCamera($('#kv'), K.facing); await fp;
     kStatus('Chehra screen ke beech me laayein', '', '', true);
     kioskLoop();
@@ -311,7 +311,7 @@ function setFrame(ok) { const f = $('#kfr'); if (f && f.classList.contains('ok')
 function sameBox(a, b) {
   if (!a || !b) return false;
   const d = Math.hypot((a.x + a.width / 2) - (b.x + b.width / 2), (a.y + a.height / 2) - (b.y + b.height / 2));
-  const r = b.width / a.width; return d < a.width * 0.5 && r > 0.6 && r < 1.6;
+  const r = b.width / a.width; return d < a.width * 0.8 && r > 0.6 && r < 1.6;
 }
 // Eye openness history for the face in front: a close-then-open = blink (a photo never blinks)
 function blinkUpdate(T, ear) {
@@ -323,38 +323,52 @@ function blinkUpdate(T, ear) {
 }
 async function kioskLoop() {
   const v = $('#kv'), c = $('#kc');
+  // a short miss (one bad frame) must not throw away progress: wait for a few in a row before resetting
+  const glitch = (msg, box) => {
+    K.miss = (K.miss || 0) + 1;
+    if (K.miss < 5) return;
+    K.cand = null; if (!box) K.track = null;
+    drawBox(c, v, box || null, '#ef4444'); setFrame(false); kStatus(msg);
+  };
   while (K && K.run) {
     if (v.readyState < 2) { await sleep(80); continue; }
     const fast = !!(K.cand && K.cand.confirmed);          // identity known: only eyes needed, skip recognition
     let r = null; try { r = await FACE.detect(v); } catch (e) { console.warn(e); }
     if (!K || !K.run) break;
-    if (!r) { K.track = null; K.cand = null; drawBox(c, v, null); setFrame(false); kStatus('Chehra screen ke beech me laayein'); await sleep(40); continue; }
+    // the screen shows only the middle of the camera picture (object-fit: cover): measure against what is visible
+    const vw = v.videoWidth, vh = v.videoHeight, ew = v.clientWidth || vw, eh = v.clientHeight || vh;
+    const sc = Math.max(ew / vw, eh / vh), visW = Math.min(vw, ew / sc), visH = Math.min(vh, eh / sc), x0 = (vw - visW) / 2, y0 = (vh - visH) / 2;
+    if (!r) { kDebug('chehra nahi mila'); glitch('Chehra screen ke beech me laayein'); await sleep(30); continue; }
     if (!sameBox(K.track?.box, r.box)) { K.track = { box: r.box, ears: [], closed: false, blinkAt: 0 }; K.cand = null; }
     const T = K.track; T.box = r.box; blinkUpdate(T, r.ear);
-    // face must be close and inside the corners, like a passport photo — faster and more accurate
-    const cx = (r.box.x + r.box.width / 2) / v.videoWidth, cy = (r.box.y + r.box.height / 2) / v.videoHeight;
-    if (r.box.width / v.videoWidth * 100 < S.settings.minFacePct) { K.cand = null; drawBox(c, v, r.box, '#ef4444'); setFrame(false); kStatus('Thoda paas aaiye'); continue; }
-    if (cx < 0.22 || cx > 0.78 || cy < 0.15 || cy > 0.8) { K.cand = null; drawBox(c, v, r.box, '#ef4444'); setFrame(false); kStatus('Chehra kono ke beech me laayein'); continue; }
+    const pct = r.box.width / visW * 100, cx = (r.box.x + r.box.width / 2 - x0) / visW, cy = (r.box.y + r.box.height / 2 - y0) / visH;
+    const dbg = `size ${Math.round(pct)}% · aankh ${r.ear.toFixed(2)}${T.blinkAt && Date.now() - T.blinkAt < 4000 ? ' · blink ✓' : ''}`;
+    if (pct < S.settings.minFacePct) { kDebug(dbg); glitch('Thoda paas aaiye', r.box); continue; }
+    if (cx < 0.15 || cx > 0.85 || cy < 0.12 || cy > 0.85) { kDebug(dbg); glitch('Chehra kono ke beech me laayein', r.box); continue; }
+    K.miss = 0;
     if (!fast) {
       try { r.desc = await FACE.describe(v, r); } catch (e) { console.warn(e); continue; }
       if (!K || !K.run) break;
       const m = FACE.match(r.desc);
+      kDebug(dbg + ` · match ${m.emp ? m.emp.name : '—'} ${m.d != null ? m.d.toFixed(2) : ''}`);
       if (!m.emp) { K.cand = null; drawBox(c, v, r.box, '#ef4444'); setFrame(false); kStatus(m.unsure ? 'Seedha camera ki taraf dekhiye' : 'Chehra registered nahi hai'); continue; }
       if (K.cand?.emp.id === m.emp.id) K.cand.n++; else K.cand = { emp: m.emp, n: 1 };
       if (K.cand.n < 2) { drawBox(c, v, r.box, '#22c55e'); setFrame(true); continue; }
       K.cand.confirmed = true; K.cand.since = K.cand.since || Date.now();
-    }
+    } else kDebug(dbg + ` · ${K.cand.emp.name}`);
     const emp = K.cand.emp;
     drawBox(c, v, r.box, '#22c55e'); setFrame(true);
     if (K.done[emp.id] && Date.now() - K.done[emp.id] < 60000) { K.cand.confirmed = false; continue; } // just marked, still standing in front
     if (S.settings.blinkCheck && !(T.blinkAt && Date.now() - T.blinkAt < 4000)) {
-      if (Date.now() - K.cand.since > 8000) { K.cand = null; K.track = null; kStatus('Aankh nahi jhapkayi — dobara saamne aaiye', '', '', true); continue; }
+      if (Date.now() - K.cand.since > 10000) { K.cand = null; K.track = null; kStatus('Aankh nahi jhapkayi — dobara saamne aaiye', '', '', true); continue; }
       kStatus(`${emp.name} — aankh jhapkaiye`, '', 'ok', true); continue;
     }
     K.done[emp.id] = Date.now(); K.cand = null;
     await kioskPunch(emp);
   }
 }
+// small line on the camera for checking: face size, eye openness, match distance (Settings > Test mode)
+function kDebug(t) { const d = $('#kdbg'); if (d && S.settings.kioskDebug && d.textContent !== t) d.textContent = t; }
 async function kioskPunch(emp) {
   const n = new Date(), date = ymd(n), m = date.slice(0, 7), time = `${pad(n.getHours())}:${pad(n.getMinutes())}:${pad(n.getSeconds())}`;
   const M = await loadMonth(m), st = S.settings;
@@ -600,6 +614,7 @@ async function pgSettings() {
     ${chk('s_voiceAll', s.voiceAll, 'On time aur OUT par bhi naam lekar bole ("Ramesh Kumar, aap on time hain")')}
     <button type="button" class="btn sm" onclick="speak('Ramesh Kumar','late',12,true)">Awaaz test karein</button>
     <h3 style="margin-top:20px">Blink check</h3>
+    ${chk('s_kioskDebug', s.kioskDebug, 'Test mode: kiosk par chhote akshar me size / aankh / match dikhaye')}
     ${chk('s_blinkCheck', s.blinkCheck, 'Aankh jhapakne par hi attendance lage (mobile me photo dikha kar dhokha rokne ke liye)')}
     <div class="grid2"><div><label>Blink sensitivity (0.70 sakht – 0.88 aasaan)</label><input id="s_blinkDrop" type="number" step="0.01" min="0.6" max="0.9" value="${s.blinkDrop}"></div></div>
     <button class="btn p" style="margin-top:14px">Settings save karein</button></form>
@@ -620,7 +635,7 @@ async function pgSettings() {
     const p = {};
     for (const k of ['company', 'start', 'end', 'lateType', 'basis']) p[k] = $('#s_' + k).value;
     for (const k of ['workHours', 'breakMins', 'grace', 'halfDayHours', 'otMin', 'otRate', 'lateFixed', 'lateFree', 'matchThreshold', 'cooldownMins', 'minFacePct', 'blinkDrop', 'payDay', 'voiceLateMin', 'voiceEarlyMin']) p[k] = +$('#s_' + k).value || 0;
-    for (const k of ['earlyCut', 'offWorkExtra', 'blinkCheck', 'voiceOn', 'voiceAll']) p[k] = $('#s_' + k).checked;
+    for (const k of ['earlyCut', 'offWorkExtra', 'blinkCheck', 'voiceOn', 'voiceAll', 'kioskDebug']) p[k] = $('#s_' + k).checked;
     p.companies = $('#s_companies').value.split('\n').map(x => x.trim()).filter(Boolean);
     p.weeklyOff = [...document.querySelectorAll('.wo:checked')].map(x => +x.value);
     p.holidays = $('#s_holidays').value.split(/[\s,]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));

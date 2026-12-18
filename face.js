@@ -16,7 +16,7 @@ const FACE = {
       };
       try { if (location.protocol === 'file:') throw 0; await nets('./model'); }
       catch { await nets(FACE_CDN + '/model'); }
-      this.opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+      this.opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 });
       this.ready = true;
     })();
     try { await this.loading; } finally { this.loading = null; }
