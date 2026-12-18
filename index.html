@@ -20,8 +20,15 @@
 <script src="core.js"></script>
 <script src="face.js"></script>
 <script src="ui.js"></script>
+<button id="instBtn" hidden style="position:fixed;right:14px;bottom:86px;z-index:60;min-height:48px;padding:0 18px;border:0;border-radius:999px;background:#16a34a;color:#fff;font:700 16px Inter,system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.25)">&#x2193; App install karein</button>
 <script>
 if('serviceWorker' in navigator && location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+// "App install karein" button: shows when the browser allows installing this app
+{let ev=null;const b=document.getElementById('instBtn');
+ const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+ addEventListener('beforeinstallprompt',e=>{e.preventDefault();ev=e;if(!installed())b.hidden=false;});
+ addEventListener('appinstalled',()=>{b.hidden=true;});
+ b.onclick=async()=>{if(!ev)return;ev.prompt();try{await ev.userChoice;}catch(e){}ev=null;b.hidden=true;};}
 </script>
 </body>
 </html>
