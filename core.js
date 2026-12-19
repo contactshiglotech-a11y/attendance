@@ -47,13 +47,14 @@ const DEFAULTS = {
   payDay: 10,                       // salary of a month is paid on this date of next month
   matchThreshold: 0.5,
   cooldownMins: 5,
-  minFacePct: 30,                   // face width as % of the visible camera area
+  minFacePct: 12,                   // face width as % of the visible camera area (small = works from farther)
   blinkDrop: 0.8,                   // eye must close to 80% of normal openness to count as blink
   voiceOn: true,                    // speak when someone is late / leaving early
   voiceLateMin: 5,
   voiceEarlyMin: 1,
   voiceAll: true,                   // also speak 'on time' / OUT
   kioskDebug: false,
+  blinkOn: false,                   // blink check off: fast like the old machine
   blinkCheck: true,                 // attendance only after an eye blink (stops photo-on-mobile cheating)
 };
 

@@ -173,7 +173,7 @@ async function pgStaff() {
   const all = [...S.emps].filter(inCo).sort((a, b) => (a.active === false) - (b.active === false) || a.name.localeCompare(b.name));
   $('#main').innerHTML = `<div class="top"><div><h1>Staff</h1><div class="mute">${activeEmps().length} active · ${activeEmps().filter(e => e.faces?.length).length} ka face registered</div></div><div class="row">${coSel()}<button class="btn p" onclick="editEmp()">+ Staff add karein</button></div></div>
    <div class="list">${all.map(e => `<div class="emp" style="cursor:pointer;${e.active === false ? 'opacity:.55' : ''}" onclick="editEmp('${e.id}')">${avatar(e)}
-     <div class="info"><div class="nm">${esc(e.name)} ${e.active === false ? '<span class="tag">Left</span>' : ''}</div><div class="small mute">${esc(e.designation || '')}${e.phone ? ' · ' + esc(e.phone) : ''}${companies().length > 1 ? ' · <b>' + esc(empCo(e)) + '</b>' : ''}</div></div>
+     <div class="info"><div class="nm">${esc(e.name)}${e.code ? ` <span class="mute">(${esc(e.code)})</span>` : ''} ${e.active === false ? '<span class="tag">Left</span>' : ''}</div><div class="small mute">${esc(e.designation || '')}${e.phone ? ' · ' + esc(e.phone) : ''}${companies().length > 1 ? ' · <b>' + esc(empCo(e)) + '</b>' : ''}</div></div>
      <div style="text-align:right"><b>${money(e.salary)}</b><div class="small mute">${e.salaryType === 'daily' ? 'per day' : 'per month'}</div></div>
      <span class="tag ${e.faces?.length ? 'P' : 'A'}">${e.faces?.length ? 'Face ✓ ' + e.faces.length : 'Face nahi'}</span></div>`).join('') || '<p class="mute">Abhi koi staff nahi hai.</p>'}</div>`;
 }
@@ -181,6 +181,7 @@ function editEmp(id) {
   const e = id ? empById(id) : { salaryType: 'monthly', active: true, otAllowed: true, joinDate: ymd(new Date()) };
   openDlg(id ? e.name : 'Naya staff', `<form id="ef"><div class="grid2">
     <div><label>Naam *</label><input id="en" required value="${esc(e.name || '')}"></div>
+    <div><label>Employee code (jaise A1)</label><input id="ecd" value="${esc(e.code || '')}"></div>
     <div><label>Mobile</label><input id="eph" inputmode="tel" value="${esc(e.phone || '')}"></div>
     <div><label>Designation / kaam</label><input id="eds" value="${esc(e.designation || '')}"></div>
     <div><label>Joining date</label><input id="ejd" type="date" value="${esc(e.joinDate || '')}"></div>
@@ -199,7 +200,7 @@ function editEmp(id) {
      <div class="row" style="margin-top:22px"><button class="btn d sm" onclick="deleteEmp('${id}')">Staff delete karein</button></div>` : ''}`);
   $('#ef').onsubmit = async ev => {
     ev.preventDefault();
-    const o = { ...e, id: e.id || uid(), name: $('#en').value.trim(), phone: $('#eph').value.trim(), designation: $('#eds').value.trim(), joinDate: $('#ejd').value, salaryType: $('#est').value, salary: +$('#esa').value || 0, otAllowed: $('#eot').checked, company: $('#eco') ? $('#eco').value : (e.company || companies()[0]) };
+    const o = { ...e, id: e.id || uid(), name: $('#en').value.trim(), code: $('#ecd').value.trim(), phone: $('#eph').value.trim(), designation: $('#eds').value.trim(), joinDate: $('#ejd').value, salaryType: $('#est').value, salary: +$('#esa').value || 0, otAllowed: $('#eot').checked, company: $('#eco') ? $('#eco').value : (e.company || companies()[0]) };
     if (id) { o.active = $('#eac').checked; if (!o.active && !o.leftDate) o.leftDate = ymd(new Date()); if (o.active) delete o.leftDate; }
     await store.put('employees', o);
     S.emps = S.emps.filter(x => x.id !== o.id).concat(o);
@@ -277,7 +278,7 @@ async function openKiosk(auto) {
   const el = document.createElement('div'); el.id = 'kiosk';
   el.innerHTML = `<div class="kh"><b>${esc(S.settings.company)}</b><span class="small" id="koff">${S.offline ? 'Offline' : ''}</span><span id="qbadge" class="small"></span>
     <button class="btn sm" id="kflip" aria-label="Camera badlein">⟲ Camera</button><button class="btn sm" id="kexit">Admin view</button></div>
-    <div class="cam"><video id="kv" playsinline muted></video><canvas id="kc"></canvas><div class="frame" id="kfr"><i></i><i></i><i></i><i></i></div><div id="kdbg"></div></div>
+    <div class="cam"><video id="kv" playsinline muted></video><canvas id="kc"></canvas><div class="frame" id="kfr"><i></i><i></i><i></i><i></i></div><div id="kdbg"></div><div id="kcard"></div><div id="kdim"></div></div>
     <div class="kst" id="kst"><div id="kmsg">Camera chalu ho raha hai…</div><div id="ksub"></div></div>`;
   document.body.appendChild(el);
   try { await document.documentElement.requestFullscreen?.(); } catch { }
@@ -294,7 +295,7 @@ async function openKiosk(auto) {
   try {
     loadBase().then(() => loadMonth(ymOf(new Date()), true)).catch(() => { });   // latest staff & faces from other devices
     const fp = FACE.load(t => kStatus(t, '', '', true)); K.stream = await startCamera($('#kv'), K.facing); await fp;
-    kStatus('Chehra screen ke beech me laayein', '', '', true);
+    kStatus('Camera ke saamne aaiye', '', '', true);
     kioskLoop();
   } catch (e) { kStatus(e.message || String(e), '', '', true); }
 }
@@ -328,30 +329,33 @@ async function kioskLoop() {
     K.miss = (K.miss || 0) + 1;
     if (K.miss < 5) return;
     K.cand = null; if (!box) K.track = null;
-    drawBox(c, v, box || null, '#ef4444'); setFrame(false); kStatus(msg);
+    drawBox(c, v, box || null, '#ef4444'); setFrame(false); kStatus(lowLight(v) ? 'Roshni kam hai (Low light)' : msg);
   };
+  K.seen = Date.now();
   while (K && K.run) {
-    if (v.readyState < 2) { await sleep(80); continue; }
-    const fast = !!(K.cand && K.cand.confirmed);          // identity known: only eyes needed, skip recognition
+    if (v.readyState < 2 || Date.now() < K.pauseUntil) { await sleep(80); continue; }
+    const idle = Date.now() - K.seen > 60000;            // nobody for a minute: dim the screen, check less often
+    $('#kdim')?.classList.toggle('on', idle);
+    const fast = !!(K.cand && K.cand.confirmed);
     let r = null; try { r = await FACE.detect(v); } catch (e) { console.warn(e); }
     if (!K || !K.run) break;
-    // the screen shows only the middle of the camera picture (object-fit: cover): measure against what is visible
     const vw = v.videoWidth, vh = v.videoHeight, ew = v.clientWidth || vw, eh = v.clientHeight || vh;
     const sc = Math.max(ew / vw, eh / vh), visW = Math.min(vw, ew / sc), visH = Math.min(vh, eh / sc), x0 = (vw - visW) / 2, y0 = (vh - visH) / 2;
-    if (!r) { kDebug('chehra nahi mila'); glitch('Chehra screen ke beech me laayein'); await sleep(30); continue; }
+    if (!r) { kDebug('chehra nahi mila'); glitch('Camera ke saamne aaiye'); await sleep(idle ? 400 : 30); continue; }
+    K.seen = Date.now();
     if (!sameBox(K.track?.box, r.box)) { K.track = { box: r.box, ears: [], closed: false, blinkAt: 0 }; K.cand = null; }
     const T = K.track; T.box = r.box; blinkUpdate(T, r.ear);
     const pct = r.box.width / visW * 100, cx = (r.box.x + r.box.width / 2 - x0) / visW, cy = (r.box.y + r.box.height / 2 - y0) / visH;
-    const dbg = `size ${Math.round(pct)}% · aankh ${r.ear.toFixed(2)}${T.blinkAt && Date.now() - T.blinkAt < 4000 ? ' · blink ✓' : ''}`;
+    const dbg = `size ${Math.round(pct)}% · aankh ${r.ear.toFixed(2)}`;
     if (pct < S.settings.minFacePct) { kDebug(dbg); glitch('Thoda paas aaiye', r.box); continue; }
-    if (cx < 0.15 || cx > 0.85 || cy < 0.12 || cy > 0.85) { kDebug(dbg); glitch('Chehra kono ke beech me laayein', r.box); continue; }
+    if (cx < 0.08 || cx > 0.92 || cy < 0.05 || cy > 0.95) { kDebug(dbg); glitch('Camera ke saamne aaiye', r.box); continue; }
     K.miss = 0;
     if (!fast) {
       try { r.desc = await FACE.describe(v, r); } catch (e) { console.warn(e); continue; }
       if (!K || !K.run) break;
       const m = FACE.match(r.desc);
       kDebug(dbg + ` · match ${m.emp ? m.emp.name : '—'} ${m.d != null ? m.d.toFixed(2) : ''}`);
-      if (!m.emp) { K.cand = null; drawBox(c, v, r.box, '#ef4444'); setFrame(false); kStatus(m.unsure ? 'Seedha camera ki taraf dekhiye' : 'Chehra registered nahi hai'); continue; }
+      if (!m.emp) { K.cand = null; drawBox(c, v, r.box, '#ef4444'); setFrame(false); kStatus(lowLight(v) ? 'Roshni kam hai (Low light)' : m.unsure ? 'Seedha camera ki taraf dekhiye' : 'Chehra registered nahi hai'); continue; }
       if (K.cand?.emp.id === m.emp.id) K.cand.n++; else K.cand = { emp: m.emp, n: 1 };
       if (K.cand.n < 2) { drawBox(c, v, r.box, '#22c55e'); setFrame(true); continue; }
       K.cand.confirmed = true; K.cand.since = K.cand.since || Date.now();
@@ -359,13 +363,36 @@ async function kioskLoop() {
     const emp = K.cand.emp;
     drawBox(c, v, r.box, '#22c55e'); setFrame(true);
     if (K.done[emp.id] && Date.now() - K.done[emp.id] < 60000) { K.cand.confirmed = false; continue; } // just marked, still standing in front
-    if (S.settings.blinkCheck && !(T.blinkAt && Date.now() - T.blinkAt < 4000)) {
+    if (S.settings.blinkOn && !(T.blinkAt && Date.now() - T.blinkAt < 4000)) {
       if (Date.now() - K.cand.since > 10000) { K.cand = null; K.track = null; kStatus('Aankh nahi jhapkayi — dobara saamne aaiye', '', '', true); continue; }
       kStatus(`${emp.name} — aankh jhapkaiye`, '', 'ok', true); continue;
     }
     K.done[emp.id] = Date.now(); K.cand = null;
     await kioskPunch(emp);
+    drawBox(c, v, null); setFrame(false);
   }
+}
+// average brightness of the camera picture (checked at most once a second)
+function lowLight(v) {
+  const now = Date.now();
+  if (K.llAt && now - K.llAt < 1000) return K.ll;
+  K.llAt = now;
+  try {
+    const cv = K.llc || (K.llc = document.createElement('canvas')); cv.width = 32; cv.height = 24;
+    const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, 32, 24);
+    const d = x.getImageData(0, 0, 32, 24).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11;
+    K.ll = t / (d.length / 4) < 55;
+  } catch { K.ll = false; }
+  return K.ll;
+}
+// success card like the old machine: photo, name (code), time — stays 2 s
+function showCard(emp, time, line, cls) {
+  const el = $('#kcard'); if (!el) return;
+  el.innerHTML = `<div class="band"></div>${emp.photo ? `<img src="${esc(emp.photo)}" alt="">` : `<div class="ph">${esc(initials(emp.name))}</div>`}
+    <div class="nm">${esc(emp.name)}${emp.code ? ` (${esc(emp.code)})` : ''}</div><div class="tm">Marked Attendance At ${t12(time.slice(0, 5))}</div>
+    <div class="ln ${cls}">${esc(line)}</div>`;
+  el.className = 'on'; K.el.classList.add('card'); clearTimeout(K.cardH); K.cardH = setTimeout(() => { if ($('#kcard')) $('#kcard').className = ''; K?.el.classList.remove('card'); }, 2200);
+  K.pauseUntil = Date.now() + 2200;
 }
 // small line on the camera for checking: face size, eye openness, match distance (Settings > Test mode)
 function kDebug(t) { const d = $('#kdbg'); if (d && S.settings.kioskDebug && d.textContent !== t) d.textContent = t; }
@@ -376,7 +403,8 @@ async function kioskPunch(emp) {
   const lastP = todays[todays.length - 1];
   K.holdUntil = 0;
   if (lastP && toMin(time) - toMin(lastP.time) < st.cooldownMins) {
-    beep(false); kStatus(`${emp.name}, aapki attendance pehle hi lag chuki hai`, `${lastP.kind || ''} ${t12(lastP.time.slice(0, 5))}`, 'warn', true); K.holdUntil = Date.now() + 2500; return;
+    beep(false); kStatus(`${emp.name}, aapki attendance pehle hi lag chuki hai`, `${lastP.kind || ''} ${t12(lastP.time.slice(0, 5))}`, 'warn', true); K.holdUntil = Date.now() + 2500;
+    showCard(emp, lastP.time, 'Attendance pehle hi lag chuki hai', 'warn'); return;
   }
   const kind = todays.length ? 'OUT' : 'IN';
   const p = { id: uid(), empId: emp.id, empName: emp.name, date, month: m, time, src: 'face', kind };
@@ -396,6 +424,7 @@ async function kioskPunch(emp) {
   }
   kStatus(msg + (cls === 'ok' ? ' ✓' : ''), `${kind} · ${t12(time.slice(0, 5))}`, cls, true);
   K.holdUntil = Date.now() + 2500;
+  showCard(emp, time, `${kind} · ` + msg.replace(emp.name + ', ', ''), cls);
   beep(true);
   if (vk === 'late' || vk === 'early' || st.voiceAll) speak(emp.name, vk, mins);
 }
@@ -436,7 +465,7 @@ async function pgRegister() {
   const head = Array.from({ length: dim }, (_, i) => { const d = new Date(y, mo - 1, i + 1); return `<th style="${S.settings.weeklyOff.includes(d.getDay()) ? 'color:var(--bad)' : ''}">${i + 1}<br><span style="font-weight:400">${DAYS[d.getDay()][0]}</span></th>`; }).join('');
   const rows = emps.map(e => {
     const c = monthCalc(e, m);
-    return `<tr><td class="nmc"><b>${esc(e.name)}</b><br><span class="mute">P ${c.P} · A ${c.A} · HD ${c.HD}</span></td>${c.days.map(d => `<td class="c ${d.code} ${d.late ? 'lt' : ''}" title="${d.inT ? 'In ' + d.inT : ''}${d.outT ? ' Out ' + d.outT : ''}${d.late ? ' Late ' + d.late + 'm' : ''}" onclick="editDay('${e.id}','${d.date}')">${d.code === 'NM' ? '·' : (d.code || '')}</td>`).join('')}</tr>`;
+    return `<tr><td class="nmc"><b>${esc(e.name)}</b>${e.code ? ` <span class="mute">${esc(e.code)}</span>` : ''}<br><span class="mute">P ${c.P} · A ${c.A} · HD ${c.HD}</span></td>${c.days.map(d => `<td class="c ${d.code} ${d.late ? 'lt' : ''}" title="${d.inT ? 'In ' + d.inT : ''}${d.outT ? ' Out ' + d.outT : ''}${d.late ? ' Late ' + d.late + 'm' : ''}" onclick="editDay('${e.id}','${d.date}')">${d.code === 'NM' ? '·' : (d.code || '')}</td>`).join('')}</tr>`;
   }).join('');
   $('#main').innerHTML = `<div class="top"><div><h1>Attendance register</h1><div class="mute">Kisi bhi khane par click karke status ya time badlein</div></div>${monthPicker()}</div>
     <div class="legend">${['P', 'A', 'HD', 'L', 'WO', 'H'].map(k => `<span><span class="tag ${k}">${k}</span> ${CODE_NAME[k]}</span>`).join('')}<span><span class="tag late">▁</span> Late</span></div>
@@ -521,15 +550,15 @@ async function pgSalary() {
   $('#main').innerHTML = `<div class="top"><div><h1>Salary · ${monthName(m)}</h1>${UI.co ? `<div style="font-weight:700">${esc(UI.co)}</div>` : ''}<div class="mute">${tillToday ? 'Aaj tak ka hisaab (mahina abhi chal raha hai)' : 'Poore mahine ka hisaab'} · Salary dene ki date: <b>${fmtDate(ymd(payDate(m)))} ${payDate(m).getFullYear()}</b></div></div><div class="row">${monthPicker()}<button class="btn p" onclick="monthReport()">Monthly report</button><button class="btn" onclick="salaryCSV()">Excel (CSV)</button></div></div>
     <div class="stats"><div class="stat"><b>${money(T('net'))}</b><span>Kul banti salary</span></div><div class="stat ok"><b>${money(T('paid'))}</b><span>De diya</span></div><div class="stat bad"><b>${money(T('balance'))}</b><span>Baaki dena hai</span></div><div class="stat warn"><b>${money(T('otAmt'))}</b><span>Overtime</span></div></div>
     <div class="card scroll" style="padding:6px 12px"><table class="stack"><thead><tr><th>Staff</th><th class="num">Din</th><th class="num">Kamaya</th><th class="num">OT</th><th class="num">Bonus</th><th class="num">Late/jaldi</th><th class="num">Fine</th><th class="num">Advance</th><th class="num">Net</th><th class="num">Paid</th><th class="num">Baaki</th><th></th></tr></thead><tbody>
-    ${rows.map(({ e, c }) => `<tr><td data-l="Staff"><b>${esc(e.name)}</b></td><td class="num" data-l="Din">${r2(c.payable)}</td><td class="num" data-l="Kamaya">${money(c.earned)}</td><td class="num" data-l="OT">${c.otAmt ? money(c.otAmt) : ''}</td><td class="num" data-l="Bonus">${c.bonus ? money(c.bonus) : ''}</td><td class="num" data-l="Late/jaldi">${c.lateAmt + c.earlyAmt ? '−' + money(c.lateAmt + c.earlyAmt) : ''}</td><td class="num" data-l="Fine">${c.fine ? '−' + money(c.fine) : ''}</td><td class="num" data-l="Advance">${c.advance ? '−' + money(c.advance) : ''}</td><td class="num" data-l="Net"><b>${money(c.net)}</b></td><td class="num" data-l="Paid">${c.paid ? money(c.paid) : ''}</td><td class="num" data-l="Baaki" style="color:${c.balance > 0.5 ? 'var(--bad)' : 'var(--ok)'};font-weight:700">${money(c.balance)}</td><td class="num"><button class="btn sm" onclick="slip('${e.id}')">Slip</button></td></tr>`).join('') || '<tr><td colspan="12" class="mute">Koi staff nahi</td></tr>'}</tbody></table></div>
+    ${rows.map(({ e, c }) => `<tr><td data-l="Staff"><b>${esc(e.name)}</b>${e.code ? ` <span class="mute">${esc(e.code)}</span>` : ''}</td><td class="num" data-l="Din">${r2(c.payable)}</td><td class="num" data-l="Kamaya">${money(c.earned)}</td><td class="num" data-l="OT">${c.otAmt ? money(c.otAmt) : ''}</td><td class="num" data-l="Bonus">${c.bonus ? money(c.bonus) : ''}</td><td class="num" data-l="Late/jaldi">${c.lateAmt + c.earlyAmt ? '−' + money(c.lateAmt + c.earlyAmt) : ''}</td><td class="num" data-l="Fine">${c.fine ? '−' + money(c.fine) : ''}</td><td class="num" data-l="Advance">${c.advance ? '−' + money(c.advance) : ''}</td><td class="num" data-l="Net"><b>${money(c.net)}</b></td><td class="num" data-l="Paid">${c.paid ? money(c.paid) : ''}</td><td class="num" data-l="Baaki" style="color:${c.balance > 0.5 ? 'var(--bad)' : 'var(--ok)'};font-weight:700">${money(c.balance)}</td><td class="num"><button class="btn sm" onclick="slip('${e.id}')">Slip</button></td></tr>`).join('') || '<tr><td colspan="12" class="mute">Koi staff nahi</td></tr>'}</tbody></table></div>
     <p class="small mute">Din = payable days (present + half day ½ + paid leave + paid week off/holiday${S.settings.offWorkExtra ? ' + week off par kaam ka extra din' : ''}). Rules Settings me badal sakte hain.</p>`;
 }
 function salaryCSV() {
   const m = UI.month, q = v => `"${String(v).replace(/"/g, '""')}"`;
-  const head = ['Company', 'Name', 'Designation', 'Salary', 'Type', 'Present', 'Half day', 'Absent', 'Paid leave', 'Week off', 'Holiday', 'Payable days', 'Late days', 'Late mins', 'OT hours', 'Earned', 'OT pay', 'Bonus', 'Late cut', 'Early cut', 'Fine', 'Advance', 'Net', 'Paid', 'Balance'];
+  const head = ['Company', 'Code', 'Name', 'Designation', 'Salary', 'Type', 'Present', 'Half day', 'Absent', 'Paid leave', 'Week off', 'Holiday', 'Payable days', 'Late days', 'Late mins', 'OT hours', 'Earned', 'OT pay', 'Bonus', 'Late cut', 'Early cut', 'Fine', 'Advance', 'Net', 'Paid', 'Balance'];
   const lines = S.emps.filter(e => (e.active !== false || (e.leftDate || '') >= m + '-01') && inCo(e)).map(e => {
     const c = monthCalc(e, m);
-    return [empCo(e), e.name, e.designation || '', e.salary, e.salaryType, c.P, c.HD, c.A, c.L, c.WO, c.H, r2(c.payable), c.lateDays, c.lateMins, r2(c.otMins / 60), Math.round(c.earned), Math.round(c.otAmt), c.bonus, Math.round(c.lateAmt), Math.round(c.earlyAmt), c.fine, c.advance, Math.round(c.net), c.paid, Math.round(c.balance)].map(q).join(',');
+    return [empCo(e), e.code || '', e.name, e.designation || '', e.salary, e.salaryType, c.P, c.HD, c.A, c.L, c.WO, c.H, r2(c.payable), c.lateDays, c.lateMins, r2(c.otMins / 60), Math.round(c.earned), Math.round(c.otAmt), c.bonus, Math.round(c.lateAmt), Math.round(c.earlyAmt), c.fine, c.advance, Math.round(c.net), c.paid, Math.round(c.balance)].map(q).join(',');
   });
   download(`Salary_${m}${UI.co ? '_' + UI.co.replace(/[^A-Za-z0-9]+/g, '_') : ''}.csv`, '\ufeff' + [head.map(q).join(','), ...lines].join('\n'));
 }
@@ -539,7 +568,7 @@ function slip(id) {
   const wa = `*${empCo(e)}*\nSalary slip – ${monthName(m)}\n${e.name}\n\nPayable days: ${r2(c.payable)}\nEarned: ${money(c.earned)}\nOvertime: ${money(c.otAmt)}\nBonus: ${money(c.bonus)}\nLate/early cut: -${money(c.lateAmt + c.earlyAmt)}\nFine: -${money(c.fine)}\nAdvance: -${money(c.advance)}\n*Net salary: ${money(c.net)}*\nPaid: ${money(c.paid)}\nBalance: ${money(c.balance)}`;
   const phone = (e.phone || '').replace(/\D/g, '').slice(-10);
   openDlg('Salary slip', `<div id="slipPrint" class="slip"><h2>${esc(empCo(e))}</h2><p class="mute" style="margin:2px 0 12px">Salary slip · ${monthName(m)} · Salary date ${fmtDate(ymd(payDate(m)))} ${payDate(m).getFullYear()}</p>
-    <div class="grid2"><div><b>${esc(e.name)}</b><div class="small mute">${esc(e.designation || '')}</div></div><div class="small">Salary: ${money(e.salary)} ${e.salaryType === 'daily' ? '/ din' : '/ mahina'}<br>Per din: ${money(c.perDay)} · Per ghanta: ${money(c.hourly)}</div></div>
+    <div class="grid2"><div><b>${esc(e.name)}</b>${e.code ? ` (${esc(e.code)})` : ''}<div class="small mute">${esc(e.designation || '')}</div></div><div class="small">Salary: ${money(e.salary)} ${e.salaryType === 'daily' ? '/ din' : '/ mahina'}<br>Per din: ${money(c.perDay)} · Per ghanta: ${money(c.hourly)}</div></div>
     <table style="margin-top:12px"><tbody>
     ${line('Present', c.P)}${line('Half day', c.HD)}${line('Absent', c.A)}${line('Paid leave', c.L)}${line('Week off / holiday', c.WO + c.H)}${c.offWorked ? line('Week off par kaam', c.offWorked) : ''}${line('<b>Payable days</b>', `<b>${r2(c.payable)}</b>`)}
     ${line('Late (din / minute)', `${c.lateDays} / ${c.lateMins}`)}${line('Overtime', hm(c.otMins))}
@@ -615,7 +644,7 @@ async function pgSettings() {
     <button type="button" class="btn sm" onclick="speak('Ramesh Kumar','late',12,true)">Awaaz test karein</button>
     <h3 style="margin-top:20px">Blink check</h3>
     ${chk('s_kioskDebug', s.kioskDebug, 'Test mode: kiosk par chhote akshar me size / aankh / match dikhaye')}
-    ${chk('s_blinkCheck', s.blinkCheck, 'Aankh jhapakne par hi attendance lage (mobile me photo dikha kar dhokha rokne ke liye)')}
+    ${chk('s_blinkOn', s.blinkOn, 'Aankh jhapakne par hi attendance lage (dhimi, lekin photo se dhokha rukta hai) — default band')}
     <div class="grid2"><div><label>Blink sensitivity (0.70 sakht – 0.88 aasaan)</label><input id="s_blinkDrop" type="number" step="0.01" min="0.6" max="0.9" value="${s.blinkDrop}"></div></div>
     <button class="btn p" style="margin-top:14px">Settings save karein</button></form>
 
@@ -635,7 +664,7 @@ async function pgSettings() {
     const p = {};
     for (const k of ['company', 'start', 'end', 'lateType', 'basis']) p[k] = $('#s_' + k).value;
     for (const k of ['workHours', 'breakMins', 'grace', 'halfDayHours', 'otMin', 'otRate', 'lateFixed', 'lateFree', 'matchThreshold', 'cooldownMins', 'minFacePct', 'blinkDrop', 'payDay', 'voiceLateMin', 'voiceEarlyMin']) p[k] = +$('#s_' + k).value || 0;
-    for (const k of ['earlyCut', 'offWorkExtra', 'blinkCheck', 'voiceOn', 'voiceAll', 'kioskDebug']) p[k] = $('#s_' + k).checked;
+    for (const k of ['earlyCut', 'offWorkExtra', 'blinkOn', 'voiceOn', 'voiceAll', 'kioskDebug']) p[k] = $('#s_' + k).checked;
     p.companies = $('#s_companies').value.split('\n').map(x => x.trim()).filter(Boolean);
     p.weeklyOff = [...document.querySelectorAll('.wo:checked')].map(x => +x.value);
     p.holidays = $('#s_holidays').value.split(/[\s,]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
